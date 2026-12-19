@@ -10,6 +10,8 @@ import android.graphics.Typeface
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewOutlineProvider
+import com.twelvetesters.sdk.ReportStatus
+import com.twelvetesters.sdk.network.ReportIssue
 
 internal data class OverlayState(
     val visible: Boolean,
@@ -17,7 +19,27 @@ internal data class OverlayState(
     val requiredSeconds: Int,
     val counting: Boolean,
     val completed: Boolean,
-)
+    val reportStatus: ReportStatus = ReportStatus.NOT_SUBMITTED,
+    val issue: ReportIssue = ReportIssue.NONE,
+) {
+    private val notAccepted: Boolean
+        get() = completed && (reportStatus == ReportStatus.FAILED || reportStatus == ReportStatus.REJECTED)
+
+    /** Only a broken key or device link asks the tester for a screenshot. */
+    val isDisconnected: Boolean
+        get() = notAccepted && issue == ReportIssue.DISCONNECTED
+
+    val isSessionEnded: Boolean
+        get() = notAccepted && issue == ReportIssue.SESSION_ENDED
+
+    val isWrongDate: Boolean
+        get() = notAccepted && issue == ReportIssue.WRONG_DATE
+
+    /** Waiting to send, sending, or a temporary failure that is retried automatically. */
+    val isSubmitting: Boolean
+        get() = completed && !isDisconnected && !isSessionEnded && !isWrongDate &&
+            reportStatus != ReportStatus.ACCEPTED && reportStatus != ReportStatus.RECORDED_LOCALLY
+}
 
 /**
  * Circular progress timer. Between state updates it extrapolates from the monotonic clock
@@ -48,6 +70,9 @@ internal class TimerRingView(context: Context) : View(context) {
     }
     private val completedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF16A34A.toInt()
+    }
+    private val warningPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFEA580C.toInt()
     }
     private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -96,6 +121,13 @@ internal class TimerRingView(context: Context) : View(context) {
         val centerX = width / 2f
         val centerY = height / 2f
 
+        if (state.isDisconnected || state.isWrongDate) {
+            canvas.drawCircle(centerX, centerY, radius, warningPaint)
+            val baseline = centerY - (textPaint.descent() + textPaint.ascent()) / 2
+            canvas.drawText("!", centerX, baseline, textPaint)
+            return
+        }
+
         if (state.completed) {
             canvas.drawCircle(centerX, centerY, radius, completedPaint)
             tickPath.reset()
@@ -141,10 +173,13 @@ internal class TimerRingView(context: Context) : View(context) {
         val requiredMillis = state.requiredSeconds * 1000L
         val remaining = remainingSeconds(requiredMillis, displayedMillis(requiredMillis))
         announcedSeconds = remaining
-        contentDescription = if (state.completed) {
-            "TwelveTesters check-in done"
-        } else {
-            "TwelveTesters check-in timer, $remaining seconds remaining"
+        contentDescription = when {
+            state.isDisconnected -> "TwelveTesters SDK disconnected, upload a screenshot"
+            state.isWrongDate -> "TwelveTesters check-in not saved, check the phone's date and time"
+            state.isSessionEnded -> "TwelveTesters testing session ended"
+            state.isSubmitting -> "TwelveTesters saving check-in"
+            state.completed -> "TwelveTesters check-in done"
+            else -> "TwelveTesters check-in timer, $remaining seconds remaining"
         }
     }
 }

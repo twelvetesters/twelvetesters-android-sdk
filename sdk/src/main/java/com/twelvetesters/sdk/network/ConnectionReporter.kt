@@ -1,5 +1,6 @@
 package com.twelvetesters.sdk.network
 
+import com.twelvetesters.sdk.device.DeviceInfo
 import com.twelvetesters.sdk.internal.SdkLog
 import org.json.JSONObject
 import java.io.IOException
@@ -7,13 +8,17 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executor
 
-/** What the SDK tells TwelveTesters when the host app starts. No tester or device data. */
+/**
+ * What the SDK tells TwelveTesters when the host app starts. No tester data; a debug build
+ * also names the developer's test device so the dashboard can show where it's running.
+ */
 internal data class ConnectionSignal(
     val sdkVersion: String,
     val packageName: String,
     val appVersionName: String,
     val appVersionCode: Int?,
     val debuggable: Boolean,
+    val device: DeviceInfo? = null,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -22,6 +27,17 @@ internal data class ConnectionSignal(
         .put("appVersionName", appVersionName)
         .putOpt("appVersionCode", appVersionCode)
         .put("buildType", if (debuggable) "debug" else "release")
+        .apply {
+            if (debuggable && device != null) {
+                put(
+                    "device",
+                    JSONObject()
+                        .put("manufacturer", device.manufacturer)
+                        .put("model", device.model)
+                        .put("androidVersion", device.androidVersion),
+                )
+            }
+        }
         .toString()
 
     private companion object {
@@ -35,26 +51,30 @@ internal class ConnectionReporter(
     private val appKey: String,
     private val executor: Executor = networkExecutor(),
 ) {
-    fun send(signal: ConnectionSignal) {
+    fun send(signal: ConnectionSignal, onResult: (Boolean) -> Unit = {}) {
         if (endpoint == null) {
             SdkLog.e("Not connecting to TwelveTesters: apiBaseUrl must use HTTPS.")
+            onResult(false)
             return
         }
         executor.execute {
-            try {
+            val ok = try {
                 post(endpoint, signal.toJson().toByteArray(Charsets.UTF_8))
             } catch (error: IOException) {
                 SdkLog.w(
                     "Couldn't reach TwelveTesters to connect: ${error.message}." +
                         ApiEndpoint.localNetworkHint(endpoint)
                 )
+                false
             } catch (error: RuntimeException) {
                 SdkLog.e("Connecting to TwelveTesters failed", error)
+                false
             }
+            onResult(ok)
         }
     }
 
-    private fun post(endpoint: URL, body: ByteArray) {
+    private fun post(endpoint: URL, body: ByteArray): Boolean {
         val connection = endpoint.openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -72,8 +92,10 @@ internal class ConnectionReporter(
             val code = connection.responseCode
             if (code in 200..299) {
                 SdkLog.i("Connected to TwelveTesters.")
+                return true
             } else {
                 SdkLog.w("TwelveTesters rejected the connection ($code): ${errorMessage(connection)}")
+                return false
             }
         } finally {
             connection.disconnect()

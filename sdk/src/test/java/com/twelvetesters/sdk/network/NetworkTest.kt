@@ -5,6 +5,7 @@ import com.twelvetesters.sdk.ReportStatus
 import com.twelvetesters.sdk.device.DeviceInfo
 import com.twelvetesters.sdk.device.DeviceType
 import com.twelvetesters.sdk.internal.VerificationController
+import com.twelvetesters.sdk.overlay.OverlayState
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -103,6 +104,63 @@ class NetworkTest {
         assertEquals(LinkPollResult.Pending, parse("""{"status":"pending"}"""))
         assertEquals(LinkPollResult.Expired, parse("""{"status":"revoked"}"""))
         assertEquals(LinkPollResult.Failed, parse("""{}"""))
+    }
+
+    @Test
+    fun onlyDebugConnectionSignalsNameTheDevice() {
+        val device = DeviceInfo("Google", "Pixel 8", "15", 35, DeviceType.PHONE)
+        fun signal(debuggable: Boolean) = JSONObject(
+            ConnectionSignal("0.5.0", "com.example.app", "1.0", 1, debuggable, device).toJson(),
+        )
+        assertFalse(signal(debuggable = false).has("device"))
+        val sent = signal(debuggable = true).getJSONObject("device")
+        assertEquals(setOf("manufacturer", "model", "androidVersion"), sent.keys().asSequence().toSet())
+        assertEquals("Pixel 8", sent.getString("model"))
+    }
+
+    @Test
+    fun deviceLabelsReadNaturally() {
+        assertEquals("Google Pixel 8", VerificationController.deviceLabel("Google", "Pixel 8"))
+        assertEquals("samsung SM-S921B", VerificationController.deviceLabel("samsung", "samsung SM-S921B"))
+        assertEquals("Samsung SM-S921B", VerificationController.deviceLabel("samsung", "SM-S921B"))
+        assertEquals("Unknown device", VerificationController.deviceLabel("", ""))
+    }
+
+    @Test
+    fun onlyBrokenKeysOrLinksAskForAScreenshot() {
+        val issue = HttpsVerificationReporter::issueForResponse
+        assertEquals(ReportIssue.NONE, issue(200, null))
+        assertEquals(ReportIssue.NONE, issue(409, null))
+        assertEquals(ReportIssue.RETRYING, issue(408, null))
+        assertEquals(ReportIssue.RETRYING, issue(429, null))
+        assertEquals(ReportIssue.RETRYING, issue(503, null))
+        assertEquals(ReportIssue.DISCONNECTED, issue(401, null))
+        assertEquals(ReportIssue.DISCONNECTED, issue(403, null))
+        assertEquals(ReportIssue.DISCONNECTED, issue(422, null))
+        assertEquals(ReportIssue.SESSION_ENDED, issue(410, null))
+        assertEquals(ReportIssue.SESSION_ENDED, issue(422, "after_session"))
+        assertEquals(ReportIssue.WRONG_DATE, issue(422, "outside_window"))
+    }
+
+    @Test
+    fun overlayOnlyShowsDisconnectedForBrokenLinks() {
+        fun state(status: ReportStatus, issue: ReportIssue) = OverlayState(
+            visible = true, qualifyingMillis = 15_000, requiredSeconds = 15,
+            counting = true, completed = true, reportStatus = status, issue = issue,
+        )
+        assertTrue(state(ReportStatus.FAILED, ReportIssue.RETRYING).isSubmitting)
+        assertFalse(state(ReportStatus.FAILED, ReportIssue.RETRYING).isDisconnected)
+        assertTrue(state(ReportStatus.REJECTED, ReportIssue.DISCONNECTED).isDisconnected)
+        assertTrue(state(ReportStatus.REJECTED, ReportIssue.SESSION_ENDED).isSessionEnded)
+        assertFalse(state(ReportStatus.REJECTED, ReportIssue.SESSION_ENDED).isDisconnected)
+        assertFalse(state(ReportStatus.ACCEPTED, ReportIssue.NONE).isSubmitting)
+    }
+
+    @Test
+    fun reportsUsageOnlyAfterThirtyMoreSeconds() {
+        assertFalse(VerificationController.shouldReportUsage(totalSeconds = 44, reportedSeconds = 15))
+        assertTrue(VerificationController.shouldReportUsage(totalSeconds = 45, reportedSeconds = 15))
+        assertFalse(VerificationController.shouldReportUsage(totalSeconds = 300, reportedSeconds = 300))
     }
 
     @Test

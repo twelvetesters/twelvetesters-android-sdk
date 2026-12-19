@@ -20,6 +20,10 @@ import com.twelvetesters.sdk.lifecycle.AppActivityTracker
 import com.twelvetesters.sdk.lifecycle.DeviceInteractivityMonitor
 import com.twelvetesters.sdk.network.ApiEndpoint
 import com.twelvetesters.sdk.network.ConnectionReporter
+import com.twelvetesters.sdk.network.ReportIssue
+import com.twelvetesters.sdk.overlay.DevConnection
+import com.twelvetesters.sdk.overlay.DevWidgetActions
+import com.twelvetesters.sdk.overlay.DevWidgetState
 import com.twelvetesters.sdk.network.ConnectionSignal
 import com.twelvetesters.sdk.network.DailyCheckInPayload
 import com.twelvetesters.sdk.network.DevelopmentVerificationReporter
@@ -52,8 +56,48 @@ internal class VerificationController(
     )
     private val activityTracker = AppActivityTracker(this)
     private val interactivity = DeviceInteractivityMonitor(application) { safely { refreshCounting() } }
-    private val overlay = VerificationOverlay(preferences)
     private val debuggable = application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    /** Play rejects debuggable builds, so a debuggable Production build is the developer's own. */
+    private val devMode = debuggable && config.environment is TwelveTestersEnvironment.Production
+    private var devConnection = DevConnection.CONNECTING
+    private var devLinkRequested = false
+    private var simulationStartedAt = 0L
+    private val devActions = object : DevWidgetActions {
+        override fun simulateCheckIn() = safely { startSimulation() }
+        override fun previewDisconnected() = safely { preview(ReportStatus.REJECTED, ReportIssue.DISCONNECTED) }
+        override fun previewWrongDate() = safely { preview(ReportStatus.REJECTED, ReportIssue.WRONG_DATE) }
+        override fun previewSessionEnded() = safely { preview(ReportStatus.REJECTED, ReportIssue.SESSION_ENDED) }
+        override fun toggleLinkCode() = safely {
+            devLinkRequested = !devLinkRequested
+            if (devLinkRequested) requestLinkCodeIfNeeded() else endLinkAttempt()
+            renderDev()
+        }
+    }
+    private val overlay = VerificationOverlay(preferences, if (devMode) devActions else null)
+    private val simulation = object : Runnable {
+        override fun run() {
+            safely {
+                val elapsed = SystemClock.elapsedRealtime() - simulationStartedAt
+                val required = config.requiredSeconds * 1000L
+                if (elapsed >= required + PREVIEW_HOLD_MILLIS) {
+                    overlay.renderPreview(null)
+                    return@safely
+                }
+                overlay.renderPreview(
+                    OverlayState(
+                        visible = true,
+                        qualifyingMillis = elapsed.coerceAtMost(required),
+                        requiredSeconds = config.requiredSeconds,
+                        counting = elapsed < required,
+                        completed = elapsed >= required,
+                        reportStatus = ReportStatus.ACCEPTED,
+                    ),
+                )
+                mainHandler.postDelayed(this, SIMULATION_FRAME_MILLIS)
+            }
+        }
+    }
+    private val clearPreview = Runnable { safely { overlay.renderPreview(null) } }
     private val reporter: VerificationReporter = when (val environment = config.environment) {
         TwelveTestersEnvironment.Development -> DevelopmentVerificationReporter()
         is TwelveTestersEnvironment.Production -> HttpsVerificationReporter(
@@ -83,6 +127,12 @@ internal class VerificationController(
     /** Set when a poll was skipped in the background; the next foreground resumes polling. */
     private var linkPollPaused = false
     private var lastRetryElapsed = Long.MIN_VALUE
+    private var lastUsageReportElapsed = SystemClock.elapsedRealtime()
+    private var usageReportInFlight = false
+    private var earlierUsageSentFor: String? = null
+    private var connectionSent = false
+    private var connectionAttempts = 0
+    private var lastConnectionAttemptElapsed = Long.MIN_VALUE
 
     private val pollLink = object : Runnable {
         override fun run() {
@@ -105,6 +155,8 @@ internal class VerificationController(
                                 // link may be from an earlier day, so let today's countdown run instead.
                                 if (result.todayRecorded ?: !resumed) tracker.markTodayAccepted()
                                 startVerification(token)
+                                devLinkRequested = false
+                                renderDev()
                             }
                             LinkPollResult.Pending -> {
                                 if (resumingLink) {
@@ -150,6 +202,12 @@ internal class VerificationController(
                 tracker.checkpoint()
                 preferences.lastSeenAtMillis = System.currentTimeMillis()
                 publish()
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastUsageReportElapsed >= USAGE_REPORT_INTERVAL_MILLIS) {
+                    lastUsageReportElapsed = now
+                    reportUsageIfNeeded()
+                }
+                retryPendingSubmissions(force = false)
                 if (tracker.isCounting) mainHandler.postDelayed(this, TICK_MILLIS)
             }
         }
@@ -182,12 +240,71 @@ internal class VerificationController(
         application.registerActivityLifecycleCallbacks(activityTracker)
         interactivity.start()
         publish()
-        connectionReporter?.send(connectionSignal())
+        sendConnectionIfNeeded(force = true)
+    }
+
+    private fun sendConnectionIfNeeded(force: Boolean) {
+        if (connectionSent || connectionAttempts >= MAX_CONNECTION_ATTEMPTS) return
+        val reporter = connectionReporter ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastConnectionAttemptElapsed != Long.MIN_VALUE && now - lastConnectionAttemptElapsed < RETRY_INTERVAL_MILLIS) {
+            return
+        }
+        lastConnectionAttemptElapsed = now
+        connectionAttempts++
+        reporter.send(connectionSignal()) { ok ->
+            mainHandler.post {
+                safely {
+                    if (ok) connectionSent = true
+                    devConnection = if (ok) DevConnection.CONNECTED else DevConnection.FAILED
+                    renderDev()
+                }
+            }
+        }
+    }
+
+    private fun renderDev() {
+        if (!devMode) return
+        overlay.renderDev(
+            DevWidgetState(
+                connection = devConnection,
+                deviceLabel = "${deviceLabel(deviceInfo.manufacturer, deviceInfo.model)} · Android ${deviceInfo.androidVersion}",
+                sdkVersion = TwelveTesters.SDK_VERSION,
+                linked = !preferences.assignmentToken.isNullOrBlank(),
+                showingLinkCode = devLinkRequested,
+            ),
+        )
+    }
+
+    private fun startSimulation() {
+        mainHandler.removeCallbacks(clearPreview)
+        mainHandler.removeCallbacks(simulation)
+        simulationStartedAt = SystemClock.elapsedRealtime()
+        mainHandler.post(simulation)
+    }
+
+    private fun preview(status: ReportStatus, issue: ReportIssue) {
+        mainHandler.removeCallbacks(simulation)
+        mainHandler.removeCallbacks(clearPreview)
+        overlay.renderPreview(
+            OverlayState(
+                visible = true,
+                qualifyingMillis = config.requiredSeconds * 1000L,
+                requiredSeconds = config.requiredSeconds,
+                counting = false,
+                completed = true,
+                reportStatus = status,
+                issue = issue,
+            ),
+        )
+        mainHandler.postDelayed(clearPreview, PREVIEW_HOLD_MILLIS)
     }
 
     /** Only runs in the foreground, so background process starts never mint codes nobody sees. */
     private fun requestLinkCodeIfNeeded() {
         if (!needsLinkCode() || !preferences.inForeground) return
+        // Debug builds link only when the developer asks, from the widget.
+        if (devMode && !devLinkRequested) return
         val client = linkCodeClient ?: return
         if (activeLinkToken != null) {
             if (linkPollPaused) {
@@ -248,6 +365,7 @@ internal class VerificationController(
             appVersionName = info?.versionName.orEmpty(),
             appVersionCode = versionCode,
             debuggable = debuggable,
+            device = deviceInfo,
         )
     }
 
@@ -294,6 +412,7 @@ internal class VerificationController(
         preferences.inForeground = true
         preferences.lastSeenAtMillis = System.currentTimeMillis()
         recordEvent(ActivityEventType.FOREGROUND)
+        sendConnectionIfNeeded(force = false)
         retryPendingSubmissions(force = false)
         requestLinkCodeIfNeeded()
     }
@@ -302,11 +421,13 @@ internal class VerificationController(
         recordEvent(ActivityEventType.BACKGROUND)
         refreshCounting()
         preferences.inForeground = false
+        reportUsageIfNeeded()
     }
 
     override fun onActivityResumed(activity: Activity) = safely {
         // The link code pill shows even with showOverlay off; it is the only way to link.
-        if (config.showOverlay || needsLinkCode()) overlay.attach(activity)
+        if (config.showOverlay || needsLinkCode() || devMode) overlay.attach(activity)
+        renderDev()
         recordEvent(ActivityEventType.RESUMED)
         refreshCounting()
         // Covers start() being called after the first activity had already started.
@@ -363,6 +484,8 @@ internal class VerificationController(
                 requiredSeconds = current.requiredSeconds,
                 counting = tracker.isCounting,
                 completed = current.isCompleted,
+                reportStatus = current.reportStatus,
+                issue = issueFor(current.dayKey),
             ),
         )
         listeners.forEach { listener ->
@@ -384,21 +507,80 @@ internal class VerificationController(
         if (!preferences.verificationActive) return
         val dayKey = verification.dayKey
         tracker.updateReportStatus(dayKey, ReportStatus.SUBMITTING)
-        val payload = DailyCheckInPayload(
-            sdkVersion = TwelveTesters.SDK_VERSION,
-            packageName = application.packageName,
-            verification = verification,
-            device = deviceInfo,
-        )
-        reporter.submit(payload, preferences.assignmentToken) { status ->
+        reporter.submit(payloadFor(verification), preferences.assignmentToken) { outcome ->
             mainHandler.post {
                 safely {
-                    tracker.updateReportStatus(dayKey, status)
+                    tracker.updateReportStatus(dayKey, outcome.status)
+                    rememberIssue(dayKey, outcome.issue)
+                    if (outcome.status == ReportStatus.ACCEPTED) rememberReportedUsage(verification)
                     publish(reloadHistory = true)
                 }
             }
         }
     }
+
+    private fun rememberIssue(dayKey: String, issue: ReportIssue) {
+        preferences.reportIssueDayKey = dayKey
+        preferences.reportIssue = issue.name
+    }
+
+    /** A failure recorded before an upgrade or without a reason is treated as temporary. */
+    private fun issueFor(dayKey: String): ReportIssue {
+        if (preferences.reportIssueDayKey != dayKey) return ReportIssue.RETRYING
+        return ReportIssue.entries.firstOrNull { it.name == preferences.reportIssue } ?: ReportIssue.RETRYING
+    }
+
+    /**
+     * Sends today's growing foreground total after the check-in was accepted, so developers see
+     * how long each tester used the app. It never changes the day's report status.
+     */
+    private fun reportUsageIfNeeded() {
+        if (!preferences.verificationActive || usageReportInFlight) return
+        if (config.environment !is TwelveTestersEnvironment.Production) return
+        val today = tracker.current()
+        // The last minutes of an earlier day (midnight in use, or the process was killed) are
+        // sent once; the server keeps the larger total and rejects days past its grace window.
+        val earlier = history.firstOrNull {
+            it.dayKey != today.dayKey && it.isCompleted && it.reportStatus == ReportStatus.ACCEPTED
+        }
+        if (earlier != null && earlierUsageSentFor != earlier.dayKey) {
+            val reportedEarlier = if (preferences.reportedUsageDayKey == earlier.dayKey) preferences.reportedUsageSeconds else 0L
+            earlierUsageSentFor = earlier.dayKey
+            if (shouldReportUsage(earlier.qualifyingSeconds, reportedEarlier)) {
+                sendUsage(earlier, remember = false)
+                return
+            }
+        }
+        if (!today.isCompleted || today.reportStatus != ReportStatus.ACCEPTED) return
+        val reported = if (preferences.reportedUsageDayKey == today.dayKey) preferences.reportedUsageSeconds else 0L
+        if (!shouldReportUsage(today.qualifyingSeconds, reported)) return
+        sendUsage(today, remember = true)
+    }
+
+    private fun sendUsage(verification: DailyVerification, remember: Boolean) {
+        usageReportInFlight = true
+        reporter.submit(payloadFor(verification), preferences.assignmentToken) { outcome ->
+            mainHandler.post {
+                safely {
+                    usageReportInFlight = false
+                    if (remember && outcome.status == ReportStatus.ACCEPTED) rememberReportedUsage(verification)
+                }
+            }
+        }
+    }
+
+    private fun rememberReportedUsage(verification: DailyVerification) {
+        val reported = if (preferences.reportedUsageDayKey == verification.dayKey) preferences.reportedUsageSeconds else 0L
+        preferences.reportedUsageDayKey = verification.dayKey
+        preferences.reportedUsageSeconds = maxOf(reported, verification.qualifyingSeconds)
+    }
+
+    private fun payloadFor(verification: DailyVerification) = DailyCheckInPayload(
+        sdkVersion = TwelveTesters.SDK_VERSION,
+        packageName = application.packageName,
+        verification = verification,
+        device = deviceInfo,
+    )
 
     private fun warnIfDevelopmentInReleaseBuild() {
         if (config.environment == TwelveTestersEnvironment.Development && !debuggable) {
@@ -411,8 +593,27 @@ internal class VerificationController(
         const val LINK_POLL_MIN_MILLIS = 5_000L
         const val LINK_POLL_MAX_MILLIS = 30_000L
         private const val RETRY_INTERVAL_MILLIS = 60_000L
+        private const val MAX_CONNECTION_ATTEMPTS = 5
+        private const val PREVIEW_HOLD_MILLIS = 5_000L
+        private const val SIMULATION_FRAME_MILLIS = 200L
+
+        /** "Google" + "Pixel 8" reads as "Google Pixel 8"; "samsung" + "samsung SM-S921B" isn't doubled. */
+        fun deviceLabel(manufacturer: String, model: String): String {
+            val make = manufacturer.trim().replaceFirstChar { it.uppercase() }
+            val name = model.trim()
+            return when {
+                name.isEmpty() -> make.ifEmpty { "Unknown device" }
+                make.isEmpty() || name.startsWith(make, ignoreCase = true) -> name
+                else -> "$make $name"
+            }
+        }
+        private const val USAGE_REPORT_INTERVAL_MILLIS = 5 * 60_000L
+        const val USAGE_REPORT_MIN_DELTA_SECONDS = 30L
 
         fun nextLinkPollDelay(current: Long): Long =
             (current * 3 / 2).coerceAtMost(LINK_POLL_MAX_MILLIS)
+
+        fun shouldReportUsage(totalSeconds: Long, reportedSeconds: Long): Boolean =
+            totalSeconds - reportedSeconds >= USAGE_REPORT_MIN_DELTA_SECONDS
     }
 }

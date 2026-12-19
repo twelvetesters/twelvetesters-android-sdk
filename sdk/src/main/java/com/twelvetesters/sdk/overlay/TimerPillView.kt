@@ -14,13 +14,15 @@ internal class TimerPillView(context: Context) : LinearLayout(context) {
     private val ring = TimerRingView(context)
     private val label: TextView
 
+    private val pillBackground = GradientDrawable().apply {
+        setColor(0xE6111827.toInt())
+        cornerRadius = 22f * density
+    }
+
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = GradientDrawable().apply {
-            setColor(0xE6111827.toInt())
-            cornerRadius = 22f * density
-        }
+        background = pillBackground
         elevation = 8 * density
         setPadding(dp(4), dp(4), dp(14), dp(4))
 
@@ -42,7 +44,17 @@ internal class TimerPillView(context: Context) : LinearLayout(context) {
     fun render(state: OverlayState) {
         visibility = if (state.visible) VISIBLE else GONE
         ring.render(state)
-        label.text = if (state.completed) "Check-in done" else "Explore the app"
+        pillBackground.setColor(
+            if (state.isDisconnected || state.isWrongDate) 0xF29A3412.toInt() else 0xE6111827.toInt(),
+        )
+        label.text = when {
+            state.isDisconnected -> "SDK disconnected · upload a screenshot"
+            state.isWrongDate -> "Not saved · check your date & time"
+            state.isSessionEnded -> "Testing session ended"
+            state.isSubmitting -> "Saving check-in…"
+            state.completed -> "Check-in done"
+            else -> "Explore the app"
+        }
     }
 
     override fun performClick(): Boolean {

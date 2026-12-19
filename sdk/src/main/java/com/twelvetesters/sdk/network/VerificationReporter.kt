@@ -2,18 +2,39 @@ package com.twelvetesters.sdk.network
 
 import com.twelvetesters.sdk.ReportStatus
 import com.twelvetesters.sdk.internal.SdkLog
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
+/** Why a submission did not go through, which decides what the tester is told. */
+internal enum class ReportIssue {
+    NONE,
+
+    /** Offline, timeout, rate limit or server error. Retried automatically. */
+    RETRYING,
+
+    /** The app key or this device's link no longer works. Only a screenshot can count the day. */
+    DISCONNECTED,
+
+    /** The testing session is no longer active. Nothing to upload. */
+    SESSION_ENDED,
+
+    /** The phone's date or time is off, so the day can't be matched. */
+    WRONG_DATE,
+}
+
+internal data class SubmitOutcome(val status: ReportStatus, val issue: ReportIssue)
+
 /** Delivers a completed day. [callback] runs on a background thread. */
 internal interface VerificationReporter {
     fun submit(
         payload: DailyCheckInPayload,
         assignmentToken: String?,
-        callback: (ReportStatus) -> Unit,
+        callback: (SubmitOutcome) -> Unit,
     )
 }
 
@@ -28,11 +49,11 @@ internal class DevelopmentVerificationReporter(
     override fun submit(
         payload: DailyCheckInPayload,
         assignmentToken: String?,
-        callback: (ReportStatus) -> Unit,
+        callback: (SubmitOutcome) -> Unit,
     ) {
         executor.execute {
             SdkLog.d("Development mode, check-in not sent: ${payload.toJson()}")
-            callback(ReportStatus.RECORDED_LOCALLY)
+            callback(SubmitOutcome(ReportStatus.RECORDED_LOCALLY, ReportIssue.NONE))
         }
     }
 }
@@ -47,27 +68,27 @@ internal class HttpsVerificationReporter(
     override fun submit(
         payload: DailyCheckInPayload,
         assignmentToken: String?,
-        callback: (ReportStatus) -> Unit,
+        callback: (SubmitOutcome) -> Unit,
     ) {
         executor.execute {
-            val status = try {
+            val outcome = try {
                 post(payload.toJson().toByteArray(Charsets.UTF_8), assignmentToken)
             } catch (error: IOException) {
                 SdkLog.w("Check-in submission failed: ${error.message}")
-                ReportStatus.FAILED
+                SubmitOutcome(ReportStatus.FAILED, ReportIssue.RETRYING)
             } catch (error: RuntimeException) {
                 SdkLog.e("Check-in submission failed", error)
-                ReportStatus.FAILED
+                SubmitOutcome(ReportStatus.FAILED, ReportIssue.RETRYING)
             }
-            callback(status)
+            callback(outcome)
         }
     }
 
-    private fun post(body: ByteArray, assignmentToken: String?): ReportStatus {
-        if (assignmentToken.isNullOrBlank()) return ReportStatus.REJECTED
+    private fun post(body: ByteArray, assignmentToken: String?): SubmitOutcome {
+        if (assignmentToken.isNullOrBlank()) return SubmitOutcome(ReportStatus.REJECTED, ReportIssue.DISCONNECTED)
         if (endpoint == null) {
             SdkLog.e("Check-ins must be sent over HTTPS.")
-            return ReportStatus.REJECTED
+            return SubmitOutcome(ReportStatus.REJECTED, ReportIssue.DISCONNECTED)
         }
         val connection = endpoint.openConnection() as HttpURLConnection
         try {
@@ -83,15 +104,31 @@ internal class HttpsVerificationReporter(
             connection.setRequestProperty("Authorization", "Bearer $assignmentToken")
             connection.setRequestProperty("X-TwelveTesters-App-Key", appKey)
             connection.outputStream.use { it.write(body) }
-            return statusForResponse(connection.responseCode)
+            val code = connection.responseCode
+            val reason = if (code == 422) errorReason(connection) else null
+            if (code !in 200..299 && code != HttpURLConnection.HTTP_CONFLICT) {
+                SdkLog.w("Check-in not accepted ($code${reason?.let { ", $it" } ?: ""}).")
+            }
+            return SubmitOutcome(statusForResponse(code), issueForResponse(code, reason))
         } finally {
             connection.disconnect()
         }
     }
 
+    private fun errorReason(connection: HttpURLConnection): String? = try {
+        val body = connection.errorStream?.use { it.readBytes().take(MAX_ERROR_BYTES).toByteArray() }
+            ?.toString(Charsets.UTF_8)
+        body?.let { JSONObject(it).optString("reason").ifBlank { null } }
+    } catch (error: IOException) {
+        null
+    } catch (error: JSONException) {
+        null
+    }
+
     internal companion object {
         const val CHECK_IN_PATH = "/api/sdk/v1/check-ins"
         private const val TIMEOUT_MILLIS = 15_000
+        private const val MAX_ERROR_BYTES = 2_048
 
         fun statusForResponse(code: Int): ReportStatus = when {
             code in 200..299 -> ReportStatus.ACCEPTED
@@ -100,6 +137,15 @@ internal class HttpsVerificationReporter(
             // 403 means the developer revoked the app key; a restore should still deliver the day.
             code == 403 || code == 408 || code == 429 || code >= 500 -> ReportStatus.FAILED
             else -> ReportStatus.REJECTED
+        }
+
+        fun issueForResponse(code: Int, reason: String?): ReportIssue = when {
+            code in 200..299 || code == HttpURLConnection.HTTP_CONFLICT -> ReportIssue.NONE
+            code == 408 || code == 429 || code >= 500 -> ReportIssue.RETRYING
+            code == 410 -> ReportIssue.SESSION_ENDED
+            code == 422 && reason == "after_session" -> ReportIssue.SESSION_ENDED
+            code == 422 && (reason == "outside_window" || reason == "before_session") -> ReportIssue.WRONG_DATE
+            else -> ReportIssue.DISCONNECTED
         }
     }
 }

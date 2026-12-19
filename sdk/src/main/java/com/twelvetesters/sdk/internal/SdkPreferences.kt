@@ -29,6 +29,24 @@ internal class SdkPreferences(context: Context) {
         get() = preferences.getLong(KEY_LAST_SEEN_AT, 0)
         set(value) = preferences.edit().putLong(KEY_LAST_SEEN_AT, value).apply()
 
+    /** Day and foreground total last accepted by the server, so usage is only resent when it grows. */
+    var reportedUsageDayKey: String?
+        get() = preferences.getString(KEY_REPORTED_USAGE_DAY, null)
+        set(value) = preferences.edit().putString(KEY_REPORTED_USAGE_DAY, value).apply()
+
+    var reportedUsageSeconds: Long
+        get() = preferences.getLong(KEY_REPORTED_USAGE_SECONDS, 0)
+        set(value) = preferences.edit().putLong(KEY_REPORTED_USAGE_SECONDS, value).apply()
+
+    /** Why the last submission for [reportIssueDayKey] failed, so the overlay survives a restart. */
+    var reportIssueDayKey: String?
+        get() = preferences.getString(KEY_REPORT_ISSUE_DAY, null)
+        set(value) = preferences.edit().putString(KEY_REPORT_ISSUE_DAY, value).apply()
+
+    var reportIssue: String?
+        get() = preferences.getString(KEY_REPORT_ISSUE, null)
+        set(value) = preferences.edit().putString(KEY_REPORT_ISSUE, value).apply()
+
     var overlayXFraction: Float
         get() = preferences.getFloat(KEY_OVERLAY_X, 1f)
         set(value) = preferences.edit().putFloat(KEY_OVERLAY_X, value).apply()
@@ -48,6 +66,10 @@ internal class SdkPreferences(context: Context) {
         const val KEY_PENDING_LINK_TOKEN = "pending_link_token"
         const val KEY_IN_FOREGROUND = "in_foreground"
         const val KEY_LAST_SEEN_AT = "last_seen_at"
+        const val KEY_REPORTED_USAGE_DAY = "reported_usage_day"
+        const val KEY_REPORTED_USAGE_SECONDS = "reported_usage_seconds"
+        const val KEY_REPORT_ISSUE_DAY = "report_issue_day"
+        const val KEY_REPORT_ISSUE = "report_issue"
         const val KEY_OVERLAY_X = "overlay_x"
         const val KEY_OVERLAY_Y = "overlay_y"
     }

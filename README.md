@@ -45,7 +45,7 @@ Then add the dependency to the app module:
 
 ```kotlin
 dependencies {
-    implementation("com.github.twelvetesters:twelvetesters-android-sdk:0.4.1")
+    implementation("com.github.twelvetesters:twelvetesters-android-sdk:0.5.0")
 }
 ```
 
@@ -146,6 +146,15 @@ window, so it needs no `SYSTEM_ALERT_WINDOW` permission and no accessibility ser
 The timer appears beneath dialogs and other separate windows, because those are drawn above the
 Activity's window.
 
+## Debug builds
+
+When the app is debuggable (for example run from Android Studio), the SDK shows a small
+"SDK connected" developer widget in the bottom-left corner instead of the tester link code. Tap
+it to see the device and SDK version, preview what testers will see (the 15-second check-in,
+"SDK disconnected", wrong phone date, session ended), or show a real tester link code to test
+against a TwelveTesters session. Previews never send anything. Release builds are unchanged.
+Debug builds also tell the dashboard which device they run on; release builds don't.
+
 ## Privacy
 
 The SDK collects only:
@@ -158,8 +167,10 @@ It does not collect advertising IDs, Android IDs, IMEI or serial numbers, contac
 device fingerprints. It does not monitor other apps, record the screen or track touches. The
 lifecycle events stay on the device; only the daily summary is submitted.
 
-Host apps that ship the SDK to testers must still describe this data in Google Play's Data safety
-form. The daily usage summary is app activity data.
+None of it needs a runtime permission: the make, model and Android version are public `Build`
+constants. Host apps that ship the SDK to testers must still describe this data in Google Play's
+Data safety form. The daily usage summary is app activity data; the device details are usually
+declared under App info and performance (Diagnostics).
 
 ## Sample app
 

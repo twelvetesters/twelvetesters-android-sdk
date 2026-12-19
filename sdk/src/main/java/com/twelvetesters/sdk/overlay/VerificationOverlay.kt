@@ -21,17 +21,48 @@ import kotlin.math.abs
  */
 internal class VerificationOverlay(
     private val preferences: SdkPreferences,
+    /** Set only for debug builds, which show the developer widget instead of a bare link code. */
+    private val devActions: DevWidgetActions? = null,
 ) {
     private val views = WeakHashMap<Activity, TimerPillView>()
     private val pills = WeakHashMap<Activity, LinkCodePillView>()
+    private val devWidgets = WeakHashMap<Activity, DevWidgetView>()
     private var lastState: OverlayState? = null
+    private var previewState: OverlayState? = null
     private var lastLinkCode: String? = null
+    private var lastDevState: DevWidgetState? = null
+    private val devPosition = Position(DEV_DEFAULT_X, DEV_DEFAULT_Y)
+    private val sharedPosition = object : Position(0f, 0f) {
+        override var x: Float
+            get() = preferences.overlayXFraction
+            set(value) { preferences.overlayXFraction = value }
+        override var y: Float
+            get() = preferences.overlayYFraction
+            set(value) { preferences.overlayYFraction = value }
+    }
 
     fun attach(activity: Activity) {
         if (views.containsKey(activity)) return
         val container = activity.findViewById<View>(android.R.id.content) as? FrameLayout
             ?: activity.window?.decorView as? FrameLayout
             ?: return
+
+        devActions?.let { actions ->
+            val widget = DevWidgetView(activity, actions)
+            container.addView(
+                widget,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.START,
+                ),
+            )
+            container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place(widget, container, devPosition) }
+            enableDragging(widget, container, devPosition)
+            widget.post { place(widget, container, devPosition) }
+            devWidgets[activity] = widget
+            lastDevState?.let(widget::render)
+        }
 
         val view = TimerPillView(activity)
         val viewParams = FrameLayout.LayoutParams(
@@ -44,7 +75,7 @@ internal class VerificationOverlay(
         enableDragging(view, container)
         view.post { place(view, container) }
         views[activity] = view
-        lastState?.let(view::render)
+        (previewState ?: lastState)?.let(view::render)
 
         val pill = LinkCodePillView(activity)
         val pillParams = FrameLayout.LayoutParams(
@@ -65,10 +96,32 @@ internal class VerificationOverlay(
         (view?.parent as? ViewGroup)?.removeView(view)
         val pill = pills.remove(activity)
         (pill?.parent as? ViewGroup)?.removeView(pill)
+        val widget = devWidgets.remove(activity)
+        (widget?.parent as? ViewGroup)?.removeView(widget)
     }
 
     fun render(state: OverlayState) {
         lastState = state
+        if (previewState == null) show(state)
+    }
+
+    /** Debug previews replace the real timer until cleared with null. */
+    fun renderPreview(state: OverlayState?) {
+        previewState = state
+        (state ?: lastState)?.let(::show)
+    }
+
+    fun renderDev(state: DevWidgetState) {
+        lastDevState = state
+        devWidgets.values.forEach { widget ->
+            widget.render(state)
+            (widget.parent as? ViewGroup)?.let { parent ->
+                widget.post { place(widget, parent, devPosition) }
+            }
+        }
+    }
+
+    private fun show(state: OverlayState) {
         views.values.forEach { view ->
             view.render(state)
             (view.parent as? ViewGroup)?.let { parent ->
@@ -87,14 +140,14 @@ internal class VerificationOverlay(
         }
     }
 
-    private fun place(view: View, container: ViewGroup) {
+    private fun place(view: View, container: ViewGroup, position: Position = sharedPosition) {
         val area = movableArea(view, container)
-        view.translationX = area.left + preferences.overlayXFraction * area.width()
-        view.translationY = area.top + preferences.overlayYFraction * area.height()
+        view.translationX = area.left + position.x * area.width()
+        view.translationY = area.top + position.y * area.height()
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun enableDragging(view: View, container: ViewGroup) {
+    private fun enableDragging(view: View, container: ViewGroup, position: Position = sharedPosition) {
         val touchSlop = ViewConfiguration.get(view.context).scaledTouchSlop
         var downRawX = 0f
         var downRawY = 0f
@@ -126,8 +179,8 @@ internal class VerificationOverlay(
                 MotionEvent.ACTION_UP -> {
                     if (dragging) {
                         val area = movableArea(view, container)
-                        preferences.overlayXFraction = fraction(view.translationX, area.left, area.width())
-                        preferences.overlayYFraction = fraction(view.translationY, area.top, area.height())
+                        position.x = fraction(view.translationX, area.left, area.width())
+                        position.y = fraction(view.translationY, area.top, area.height())
                     } else {
                         view.performClick()
                     }
@@ -181,7 +234,11 @@ internal class VerificationOverlay(
     private fun fraction(position: Float, start: Int, length: Int): Float =
         if (length <= 0) 0f else ((position - start) / length).coerceIn(0f, 1f)
 
+    private open class Position(open var x: Float, open var y: Float)
+
     private companion object {
+        const val DEV_DEFAULT_X = 0f
+        const val DEV_DEFAULT_Y = 0.92f
         const val SIZE_DP = 44
         const val MARGIN_DP = 12
         const val ELEVATION_DP = 8
