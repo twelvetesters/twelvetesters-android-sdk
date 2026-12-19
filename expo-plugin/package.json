@@ -4,7 +4,9 @@
   "description": "Expo config plugin that adds the TwelveTesters Android SDK during prebuild.",
   "main": "app.plugin.js",
   "files": [
-    "app.plugin.js"
+    "app.plugin.js",
+    "README.md",
+    "LICENSE"
   ],
   "license": "MIT",
   "publishConfig": {
@@ -12,7 +14,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/twelvetesters/twelvetesters-android-sdk.git",
+    "url": "git+https://github.com/twelvetesters/twelvetesters-android-sdk.git",
     "directory": "expo-plugin"
   },
   "homepage": "https://twelvetesters.com",
