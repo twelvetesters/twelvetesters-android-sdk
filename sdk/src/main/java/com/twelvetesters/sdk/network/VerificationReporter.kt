@@ -97,7 +97,8 @@ internal class HttpsVerificationReporter(
             code in 200..299 -> ReportStatus.ACCEPTED
             // The server already holds this day's check-in.
             code == HttpURLConnection.HTTP_CONFLICT -> ReportStatus.ACCEPTED
-            code == 408 || code == 429 || code >= 500 -> ReportStatus.FAILED
+            // 403 means the developer revoked the app key; a restore should still deliver the day.
+            code == 403 || code == 408 || code == 429 || code >= 500 -> ReportStatus.FAILED
             else -> ReportStatus.REJECTED
         }
     }

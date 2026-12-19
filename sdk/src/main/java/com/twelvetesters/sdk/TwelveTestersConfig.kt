@@ -1,5 +1,6 @@
 package com.twelvetesters.sdk
 
+import com.twelvetesters.sdk.internal.SdkLog
 import com.twelvetesters.sdk.network.ApiEndpoint
 
 /**
@@ -7,22 +8,33 @@ import com.twelvetesters.sdk.network.ApiEndpoint
  *
  * @property environment Where daily check-ins are sent. Use [TwelveTestersEnvironment.Development]
  *   for local testing; it never contacts a server.
- * @property requiredSeconds Qualifying foreground seconds needed to complete a day.
- * @property showOverlay Whether the circular timer is drawn inside the host app's windows.
+ * @property requiredSeconds Qualifying foreground seconds needed to complete a day. In
+ *   [TwelveTestersEnvironment.Production] values below [MIN_PRODUCTION_REQUIRED_SECONDS] are
+ *   raised to it, because the server rejects shorter check-ins.
+ * @property showOverlay Whether the circular timer is drawn inside the host app's windows. The
+ *   link code pill is still shown until the tester links, since it is the only way to link.
  */
 public class TwelveTestersConfig @JvmOverloads constructor(
     public val environment: TwelveTestersEnvironment,
-    public val requiredSeconds: Int = DEFAULT_REQUIRED_SECONDS,
+    requiredSeconds: Int = DEFAULT_REQUIRED_SECONDS,
     public val showOverlay: Boolean = true,
 ) {
+    public val requiredSeconds: Int
+
     init {
         require(requiredSeconds in 1..MAX_REQUIRED_SECONDS) {
             "requiredSeconds must be between 1 and $MAX_REQUIRED_SECONDS."
         }
+        val minimum = if (environment is TwelveTestersEnvironment.Production) MIN_PRODUCTION_REQUIRED_SECONDS else 1
+        if (requiredSeconds < minimum) {
+            SdkLog.w("requiredSeconds $requiredSeconds is below the production minimum; using $minimum.")
+        }
+        this.requiredSeconds = requiredSeconds.coerceAtLeast(minimum)
     }
 
     public companion object {
         public const val DEFAULT_REQUIRED_SECONDS: Int = 15
+        public const val MIN_PRODUCTION_REQUIRED_SECONDS: Int = 15
         public const val MAX_REQUIRED_SECONDS: Int = 3600
     }
 }

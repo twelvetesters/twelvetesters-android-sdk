@@ -32,6 +32,7 @@ import com.twelvetesters.sdk.overlay.VerificationOverlay
 import com.twelvetesters.sdk.tracking.DailyVerificationTracker
 import com.twelvetesters.sdk.tracking.SharedPreferencesVerificationStore
 import com.twelvetesters.sdk.tracking.SystemClockSource
+import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArraySet
 
 /** Owns all SDK components. Every method runs on the main thread. */
@@ -75,45 +76,73 @@ internal class VerificationController(
                 environment.appKey,
             )
         }
-    private var activeDeviceSecret: String? = null
+    private var activeLinkToken: String? = null
+    /** True while checking a token saved by an earlier process, whose code is no longer on screen. */
+    private var resumingLink = false
+    private var linkPollDelay = LINK_POLL_MIN_MILLIS
+    /** Set when a poll was skipped in the background; the next foreground resumes polling. */
+    private var linkPollPaused = false
     private var lastRetryElapsed = Long.MIN_VALUE
 
     private val pollLink = object : Runnable {
         override fun run() {
-            val secret = activeDeviceSecret ?: return
+            val token = activeLinkToken ?: return
             val client = linkCodeClient ?: return
-            client.pollStatus(secret) { result ->
+            if (!preferences.inForeground) {
+                linkPollPaused = true
+                return
+            }
+            client.pollStatus(token) { result ->
                 mainHandler.post {
                     safely {
+                        if (activeLinkToken != token) return@safely
                         when (result) {
                             is LinkPollResult.Linked -> {
-                                activeDeviceSecret = null
-                                overlay.renderLinkCode(null)
+                                val resumed = resumingLink
+                                endLinkAttempt()
                                 SdkLog.i("App linked to TwelveTesters session.")
-                                tracker.markTodayAccepted()
-                                startVerification(result.assignmentToken)
+                                // Older servers don't say whether the claim recorded today. A resumed
+                                // link may be from an earlier day, so let today's countdown run instead.
+                                if (result.todayRecorded ?: !resumed) tracker.markTodayAccepted()
+                                startVerification(token)
                             }
                             LinkPollResult.Pending -> {
-                                if (activeDeviceSecret == secret) {
-                                    mainHandler.postDelayed(this, LINK_POLL_MILLIS)
+                                if (resumingLink) {
+                                    endLinkAttempt()
+                                    requestLinkCodeIfNeeded()
+                                } else {
+                                    scheduleLinkPoll()
                                 }
                             }
                             LinkPollResult.Expired -> {
-                                activeDeviceSecret = null
-                                overlay.renderLinkCode(null)
+                                endLinkAttempt()
                                 requestLinkCodeIfNeeded()
                             }
-                            LinkPollResult.Failed -> {
-                                if (activeDeviceSecret == secret) {
-                                    mainHandler.postDelayed(this, LINK_POLL_MILLIS * 2)
-                                }
-                            }
+                            LinkPollResult.Failed -> scheduleLinkPoll()
                         }
                     }
                 }
             }
         }
     }
+
+    private fun scheduleLinkPoll() {
+        mainHandler.removeCallbacks(pollLink)
+        mainHandler.postDelayed(pollLink, linkPollDelay)
+        linkPollDelay = nextLinkPollDelay(linkPollDelay)
+    }
+
+    private fun endLinkAttempt() {
+        mainHandler.removeCallbacks(pollLink)
+        activeLinkToken = null
+        resumingLink = false
+        linkPollPaused = false
+        preferences.pendingLinkToken = null
+        overlay.renderLinkCode(null)
+    }
+
+    private fun needsLinkCode(): Boolean =
+        config.environment is TwelveTestersEnvironment.Production && preferences.assignmentToken.isNullOrBlank()
 
     private val tick = object : Runnable {
         override fun run() {
@@ -154,24 +183,47 @@ internal class VerificationController(
         interactivity.start()
         publish()
         connectionReporter?.send(connectionSignal())
-        requestLinkCodeIfNeeded()
     }
 
+    /** Only runs in the foreground, so background process starts never mint codes nobody sees. */
     private fun requestLinkCodeIfNeeded() {
-        if (config.environment !is TwelveTestersEnvironment.Production) return
-        if (!preferences.assignmentToken.isNullOrBlank()) return
-        if (activeDeviceSecret != null) return
+        if (!needsLinkCode() || !preferences.inForeground) return
         val client = linkCodeClient ?: return
-        client.requestCode(application.packageName) { response ->
-            if (response == null) return@requestCode
+        if (activeLinkToken != null) {
+            if (linkPollPaused) {
+                linkPollPaused = false
+                linkPollDelay = LINK_POLL_MIN_MILLIS
+                mainHandler.removeCallbacks(pollLink)
+                mainHandler.post(pollLink)
+            }
+            return
+        }
+
+        linkPollPaused = false
+        linkPollDelay = LINK_POLL_MIN_MILLIS
+        val saved = preferences.pendingLinkToken
+        if (!saved.isNullOrBlank()) {
+            activeLinkToken = saved
+            resumingLink = true
+            mainHandler.removeCallbacks(pollLink)
+            mainHandler.post(pollLink)
+            return
+        }
+
+        val token = DeviceToken.generate()
+        preferences.pendingLinkToken = token
+        activeLinkToken = token
+        client.requestCode(application.packageName, token, TimeZone.getDefault().id) { code ->
             mainHandler.post {
                 safely {
-                    if (!preferences.assignmentToken.isNullOrBlank()) return@safely
-                    activeDeviceSecret = response.deviceSecret
-                    overlay.renderLinkCode(response.code)
-                    SdkLog.i("Link code ready: ${response.code}")
-                    mainHandler.removeCallbacks(pollLink)
-                    mainHandler.postDelayed(pollLink, LINK_POLL_MILLIS)
+                    if (activeLinkToken != token) return@safely
+                    if (code == null) {
+                        activeLinkToken = null
+                        return@safely
+                    }
+                    overlay.renderLinkCode(code)
+                    SdkLog.i(if (debuggable) "Link code ready: $code" else "Link code ready.")
+                    scheduleLinkPoll()
                 }
             }
         }
@@ -243,6 +295,7 @@ internal class VerificationController(
         preferences.lastSeenAtMillis = System.currentTimeMillis()
         recordEvent(ActivityEventType.FOREGROUND)
         retryPendingSubmissions(force = false)
+        requestLinkCodeIfNeeded()
     }
 
     override fun onAppBackground() = safely {
@@ -252,9 +305,13 @@ internal class VerificationController(
     }
 
     override fun onActivityResumed(activity: Activity) = safely {
-        if (config.showOverlay) overlay.attach(activity)
+        // The link code pill shows even with showOverlay off; it is the only way to link.
+        if (config.showOverlay || needsLinkCode()) overlay.attach(activity)
         recordEvent(ActivityEventType.RESUMED)
         refreshCounting()
+        // Covers start() being called after the first activity had already started.
+        preferences.inForeground = true
+        requestLinkCodeIfNeeded()
     }
 
     override fun onActivityPaused(activity: Activity) = safely {
@@ -349,9 +406,13 @@ internal class VerificationController(
         }
     }
 
-    private companion object {
-        const val TICK_MILLIS = 1_000L
-        const val LINK_POLL_MILLIS = 3_000L
-        const val RETRY_INTERVAL_MILLIS = 60_000L
+    internal companion object {
+        private const val TICK_MILLIS = 1_000L
+        const val LINK_POLL_MIN_MILLIS = 5_000L
+        const val LINK_POLL_MAX_MILLIS = 30_000L
+        private const val RETRY_INTERVAL_MILLIS = 60_000L
+
+        fun nextLinkPollDelay(current: Long): Long =
+            (current * 3 / 2).coerceAtMost(LINK_POLL_MAX_MILLIS)
     }
 }

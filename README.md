@@ -45,7 +45,7 @@ Then add the dependency to the app module:
 
 ```kotlin
 dependencies {
-    implementation("com.github.twelvetesters:twelvetesters-android-sdk:0.3.0")
+    implementation("com.github.twelvetesters:twelvetesters-android-sdk:0.4.1")
 }
 ```
 
@@ -96,8 +96,8 @@ Until it starts, the SDK shows nothing and records nothing.
 | Option | Default | Meaning |
 |---|---|---|
 | `environment` | (required) | `Development` or `Production(apiBaseUrl, appKey)` |
-| `requiredSeconds` | `15` | Qualifying seconds needed per day (1 to 3600) |
-| `showOverlay` | `true` | Draw the timer inside the app's windows |
+| `requiredSeconds` | `15` | Qualifying seconds needed per day (15 to 3600 in production; lower values are raised to 15) |
+| `showOverlay` | `true` | Draw the timer inside the app's windows. The link code still shows until the tester links |
 
 ## Development and production modes
 

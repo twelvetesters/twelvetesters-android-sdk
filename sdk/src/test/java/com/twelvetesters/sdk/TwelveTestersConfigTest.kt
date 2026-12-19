@@ -17,6 +17,14 @@ class TwelveTestersConfigTest {
         TwelveTestersConfig(TwelveTestersEnvironment.Development, requiredSeconds = 0)
     }
 
+    @Test
+    fun productionRaisesRequiredSecondsToServerMinimum() {
+        val production = TwelveTestersEnvironment.Production("https://twelvetesters.com", "app")
+        assertEquals(15, TwelveTestersConfig(production, requiredSeconds = 5).requiredSeconds)
+        assertEquals(60, TwelveTestersConfig(production, requiredSeconds = 60).requiredSeconds)
+        assertEquals(5, TwelveTestersConfig(TwelveTestersEnvironment.Development, requiredSeconds = 5).requiredSeconds)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun productionRejectsPlainHttp() {
         TwelveTestersEnvironment.Production(apiBaseUrl = "http://twelvetesters.com", appKey = "app")

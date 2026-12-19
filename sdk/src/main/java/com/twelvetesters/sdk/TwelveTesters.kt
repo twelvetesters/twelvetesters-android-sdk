@@ -17,7 +17,7 @@ import com.twelvetesters.sdk.internal.safely
  */
 public object TwelveTesters {
 
-    public const val SDK_VERSION: String = "0.3.0"
+    public const val SDK_VERSION: String = "0.4.1"
 
     @Volatile
     private var controller: VerificationController? = null

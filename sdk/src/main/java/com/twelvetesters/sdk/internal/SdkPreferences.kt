@@ -15,6 +15,11 @@ internal class SdkPreferences(context: Context) {
         get() = preferences.getString(KEY_ASSIGNMENT_TOKEN, null)
         set(value) = preferences.edit().putString(KEY_ASSIGNMENT_TOKEN, value).apply()
 
+    /** Token registered with a link code that the tester has not entered yet. */
+    var pendingLinkToken: String?
+        get() = preferences.getString(KEY_PENDING_LINK_TOKEN, null)
+        set(value) = preferences.edit().putString(KEY_PENDING_LINK_TOKEN, value).apply()
+
     /** True while the app is in the foreground; still true on launch means the process was killed. */
     var inForeground: Boolean
         get() = preferences.getBoolean(KEY_IN_FOREGROUND, false)
@@ -40,6 +45,7 @@ internal class SdkPreferences(context: Context) {
         const val PREFERENCES_NAME = "com.twelvetesters.sdk.state"
         const val KEY_VERIFICATION_ACTIVE = "verification_active"
         const val KEY_ASSIGNMENT_TOKEN = "assignment_token"
+        const val KEY_PENDING_LINK_TOKEN = "pending_link_token"
         const val KEY_IN_FOREGROUND = "in_foreground"
         const val KEY_LAST_SEEN_AT = "last_seen_at"
         const val KEY_OVERLAY_X = "overlay_x"

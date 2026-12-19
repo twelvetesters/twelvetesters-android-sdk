@@ -4,6 +4,7 @@ import com.twelvetesters.sdk.DailyVerification
 import com.twelvetesters.sdk.ReportStatus
 import com.twelvetesters.sdk.device.DeviceInfo
 import com.twelvetesters.sdk.device.DeviceType
+import com.twelvetesters.sdk.internal.VerificationController
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,7 +89,31 @@ class NetworkTest {
         assertEquals(ReportStatus.ACCEPTED, HttpsVerificationReporter.statusForResponse(409))
         assertEquals(ReportStatus.REJECTED, HttpsVerificationReporter.statusForResponse(401))
         assertEquals(ReportStatus.REJECTED, HttpsVerificationReporter.statusForResponse(422))
+        assertEquals(ReportStatus.FAILED, HttpsVerificationReporter.statusForResponse(403))
         assertEquals(ReportStatus.FAILED, HttpsVerificationReporter.statusForResponse(429))
         assertEquals(ReportStatus.FAILED, HttpsVerificationReporter.statusForResponse(503))
+    }
+
+    @Test
+    fun parsesLinkStatus() {
+        fun parse(json: String) = LinkCodeClient.parsePollResponse(JSONObject(json))
+        assertEquals(LinkPollResult.Linked(true), parse("""{"status":"linked","todayRecorded":true}"""))
+        assertEquals(LinkPollResult.Linked(false), parse("""{"status":"linked","todayRecorded":false}"""))
+        assertEquals(LinkPollResult.Linked(null), parse("""{"status":"linked"}"""))
+        assertEquals(LinkPollResult.Pending, parse("""{"status":"pending"}"""))
+        assertEquals(LinkPollResult.Expired, parse("""{"status":"revoked"}"""))
+        assertEquals(LinkPollResult.Failed, parse("""{}"""))
+    }
+
+    @Test
+    fun linkPollingBacksOffToThirtySeconds() {
+        var delay = VerificationController.LINK_POLL_MIN_MILLIS
+        val delays = mutableListOf(delay)
+        repeat(8) {
+            delay = VerificationController.nextLinkPollDelay(delay)
+            delays += delay
+        }
+        assertEquals(listOf(5_000L, 7_500L, 11_250L, 16_875L, 25_312L, 30_000L), delays.take(6))
+        assertEquals(30_000L, delays.last())
     }
 }
