@@ -6,7 +6,22 @@
   "files": [
     "app.plugin.js"
   ],
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/twelvetesters/twelvetesters-android-sdk.git",
+    "directory": "expo-plugin"
+  },
+  "homepage": "https://twelvetesters.com",
+  "keywords": [
+    "expo",
+    "expo-config-plugin",
+    "android",
+    "twelvetesters"
+  ],
   "peerDependencies": {
     "expo": ">=50"
   }

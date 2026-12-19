@@ -5,7 +5,7 @@ TwelveTesters testing assignments.
 
 While a verification is running, the SDK counts the time your app is in the foreground with the
 screen on and unlocked. It shows a small circular timer inside your app's own window, and shows a
-tick once the daily requirement (30 seconds by default) is met. The completed day is then
+tick once the daily requirement (15 seconds by default) is met. The completed day is then
 submitted to TwelveTesters, which decides whether the check-in is accepted.
 
 The SDK does nothing else: no analytics, crash reporting, screenshots or touch tracking.
@@ -20,19 +20,32 @@ The SDK does nothing else: no analytics, crash reporting, screenshots or touch t
 
 ```
 android-sdk/
-├── sdk/       The library (artifact `com.twelvetesters:twelvetesters-android-sdk`)
-├── sample/    A small app for trying the SDK locally
-└── docs/      Backend integration notes
+├── sdk/          The library (JitPack artifact `com.github.twelvetesters:twelvetesters-android-sdk`)
+├── sample/       A small app for trying the SDK locally
+└── expo-plugin/  Expo config plugin (`@twelvetesters/expo-plugin`)
 ```
 
 ## Setup
 
-The SDK is not published yet. Until it is, include the module from source or publish it to a
-local Maven repository (see [Building](#building)).
+The SDK is published on [JitPack](https://jitpack.io). Add the repository to your dependency
+resolution (`settings.gradle.kts`, or the project-level `build.gradle` if you do not use
+`dependencyResolutionManagement`):
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven { url = uri("https://jitpack.io") }
+    }
+}
+```
+
+Then add the dependency to the app module:
 
 ```kotlin
 dependencies {
-    implementation("com.twelvetesters:twelvetesters-android-sdk:0.2.0")
+    implementation("com.github.twelvetesters:twelvetesters-android-sdk:0.3.0")
 }
 ```
 
@@ -49,7 +62,7 @@ class MyApplication : Application() {
                     apiBaseUrl = "https://twelvetesters.com",
                     appKey = "your-public-app-key",
                 ),
-                requiredSeconds = 30,
+                requiredSeconds = 15,
             ),
         )
     }
@@ -83,7 +96,7 @@ Until it starts, the SDK shows nothing and records nothing.
 | Option | Default | Meaning |
 |---|---|---|
 | `environment` | (required) | `Development` or `Production(apiBaseUrl, appKey)` |
-| `requiredSeconds` | `30` | Qualifying seconds needed per day (1 to 3600) |
+| `requiredSeconds` | `15` | Qualifying seconds needed per day (1 to 3600) |
 | `showOverlay` | `true` | Draw the timer inside the app's windows |
 
 ## Development and production modes
@@ -159,7 +172,7 @@ record, the recorded events and the daily history.
 4. Press Home or lock the screen. The timer pauses. Return to the app and it resumes.
 5. Swipe the app away from Recents and reopen it. Progress is kept.
 6. Tap **Open second screen**. Counting continues across Activities.
-7. After 30 seconds the timer shows a tick and the status becomes `RECORDED_LOCALLY`.
+7. After 15 seconds the timer shows a tick and the status becomes `RECORDED_LOCALLY`.
 8. **Clear local data** resets everything.
 
 The sample also logs each change to Logcat under the tag `TwelveTestersSample`.
@@ -174,8 +187,3 @@ The sample also logs each change to Logcat under the tag `TwelveTestersSample`.
 ```
 
 On Windows use `gradlew.bat`. The build needs JDK 17 or later and the Android SDK (platform 36).
-
-## Backend integration
-
-The production endpoint does not exist yet. See
-[docs/backend-integration.md](docs/backend-integration.md).

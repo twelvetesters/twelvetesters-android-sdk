@@ -10,35 +10,35 @@ function loadConfigPlugins() {
 const { withAppBuildGradle, withMainApplication, withProjectBuildGradle } = loadConfigPlugins();
 
 const SDK_VERSION = "0.3.0";
-const COORDINATE = `com.twelvetesters:twelvetesters-android-sdk:${SDK_VERSION}`;
+// The SDK is published on JitPack, so the group is com.github.<github-org>.
+const COORDINATE = `com.github.twelvetesters:twelvetesters-android-sdk:${SDK_VERSION}`;
 const MARKER = "// @twelvetesters/expo-plugin";
 
 function withTwelveTesters(config, props = {}) {
-  const { appKey, apiBaseUrl = "https://twelvetesters.com", useMavenLocal = true } = props;
+  const { appKey, apiBaseUrl = "https://twelvetesters.com" } = props;
   if (!appKey || !/^tt_app_/.test(appKey)) {
     throw new Error(
       '@twelvetesters/expo-plugin: set "appKey" to the key from your listing\'s Connect the SDK page.'
     );
   }
 
-  if (useMavenLocal) {
-    config = withProjectBuildGradle(config, (cfg) => {
-      if (cfg.modResults.language !== "groovy") return cfg;
-      if (!cfg.modResults.contents.includes(MARKER)) {
-        cfg.modResults.contents += `
+  config = withProjectBuildGradle(config, (cfg) => {
+    if (cfg.modResults.language !== "groovy") return cfg;
+    if (!cfg.modResults.contents.includes(MARKER)) {
+      cfg.modResults.contents += `
 ${MARKER}
 allprojects {
     repositories {
-        mavenLocal {
-            content { includeGroup("com.twelvetesters") }
+        maven {
+            url "https://jitpack.io"
+            content { includeGroup("com.github.twelvetesters") }
         }
     }
 }
 `;
-      }
-      return cfg;
-    });
-  }
+    }
+    return cfg;
+  });
 
   config = withAppBuildGradle(config, (cfg) => {
     if (cfg.modResults.language !== "groovy") return cfg;
