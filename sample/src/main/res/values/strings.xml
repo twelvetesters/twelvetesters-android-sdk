@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TwelveTesters SDK Sample</string>
+    <string name="title">TwelveTesters SDK sample</string>
+    <string name="mode_development">Development mode: nothing is sent to TwelveTesters.</string>
+    <string name="start_verification">Start verification</string>
+    <string name="stop_verification">Stop verification</string>
+    <string name="open_second_screen">Open second screen</string>
+    <string name="clear_local_data">Clear local data</string>
+    <string name="section_status">Status</string>
+    <string name="section_device">Device information collected</string>
+    <string name="section_today">Today</string>
+    <string name="section_events">Activity events today</string>
+    <string name="section_history">Daily history</string>
+    <string name="instructions">Start verification, then press Home or lock the screen: the timer pauses. Swipe the app away and reopen it: progress is kept. Drag the timer to move it.</string>
+    <string name="second_screen_title">Second screen</string>
+    <string name="second_screen_body">This is another Activity in the same app. Counting continues while you move between screens.</string>
+    <string name="back">Back</string>
+</resources>
