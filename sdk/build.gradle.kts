@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.twelvetesters"
-version = "0.5.0"
+version = "0.6.0"
 
 android {
     namespace = "com.twelvetesters.sdk"

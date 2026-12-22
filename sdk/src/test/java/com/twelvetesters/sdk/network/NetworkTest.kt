@@ -4,6 +4,7 @@ import com.twelvetesters.sdk.DailyVerification
 import com.twelvetesters.sdk.ReportStatus
 import com.twelvetesters.sdk.device.DeviceInfo
 import com.twelvetesters.sdk.device.DeviceType
+import com.twelvetesters.sdk.device.InstallEnvironment
 import com.twelvetesters.sdk.internal.VerificationController
 import com.twelvetesters.sdk.overlay.OverlayState
 import org.json.JSONObject
@@ -60,7 +61,16 @@ class NetworkTest {
             ).toJson(),
         )
         assertEquals(
-            setOf("schemaVersion", "sdkVersion", "packageName", "appVersionName", "appVersionCode", "buildType"),
+            setOf(
+                "schemaVersion",
+                "sdkVersion",
+                "packageName",
+                "appVersionName",
+                "appVersionCode",
+                "buildType",
+                "installSource",
+                "emulator",
+            ),
             json.keys().asSequence().toSet(),
         )
         assertEquals("release", json.getString("buildType"))
@@ -116,6 +126,30 @@ class NetworkTest {
         val sent = signal(debuggable = true).getJSONObject("device")
         assertEquals(setOf("manufacturer", "model", "androidVersion"), sent.keys().asSequence().toSet())
         assertEquals("Pixel 8", sent.getString("model"))
+    }
+
+    @Test
+    fun connectionSignalsSayWhereTheAppWasInstalledFrom() {
+        fun signal(installer: String?, emulator: Boolean) = JSONObject(
+            ConnectionSignal("0.6.0", "com.example.app", "1.0", 1, false, null, installer, emulator).toJson(),
+        )
+        val play = signal("com.android.vending", emulator = false)
+        assertEquals("com.android.vending", play.getString("installSource"))
+        assertFalse(play.getBoolean("emulator"))
+        val local = signal(null, emulator = true)
+        assertEquals("", local.getString("installSource"))
+        assertTrue(local.getBoolean("emulator"))
+    }
+
+    @Test
+    fun emulatorsAreRecognised() {
+        fun looks(fingerprint: String = "google/husky/husky:15", hardware: String = "husky", model: String = "Pixel 8 Pro", product: String = "husky", manufacturer: String = "Google") =
+            InstallEnvironment.looksLikeEmulator(fingerprint, hardware, model, product, manufacturer)
+        assertFalse(looks())
+        assertTrue(looks(hardware = "ranchu"))
+        assertTrue(looks(model = "sdk_gphone16k_x86_64", product = "sdk_gphone16k_x86_64"))
+        assertTrue(looks(fingerprint = "generic/sdk/generic:10"))
+        assertTrue(looks(manufacturer = "Genymotion"))
     }
 
     @Test

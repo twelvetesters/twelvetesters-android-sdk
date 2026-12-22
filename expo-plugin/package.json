@@ -1,6 +1,6 @@
 {
   "name": "@twelvetesters/expo-plugin",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Expo config plugin that adds the TwelveTesters Android SDK during prebuild.",
   "main": "app.plugin.js",
   "files": [

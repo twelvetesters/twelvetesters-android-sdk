@@ -9,7 +9,7 @@ function loadConfigPlugins() {
 
 const { withAppBuildGradle, withMainApplication, withProjectBuildGradle } = loadConfigPlugins();
 
-const SDK_VERSION = "0.5.0";
+const SDK_VERSION = "0.6.0";
 // The SDK is published on JitPack, so the group is com.github.<github-org>.
 const COORDINATE = `com.github.twelvetesters:twelvetesters-android-sdk:${SDK_VERSION}`;
 const MARKER = "// @twelvetesters/expo-plugin";

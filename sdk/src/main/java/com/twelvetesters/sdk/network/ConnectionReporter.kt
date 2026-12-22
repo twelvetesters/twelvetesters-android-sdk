@@ -11,6 +11,8 @@ import java.util.concurrent.Executor
 /**
  * What the SDK tells TwelveTesters when the host app starts. No tester data; a debug build
  * also names the developer's test device so the dashboard can show where it's running.
+ * [installer] and [emulator] let the server count only Google Play installs on real devices
+ * as the developer's closed-testing release.
  */
 internal data class ConnectionSignal(
     val sdkVersion: String,
@@ -19,6 +21,8 @@ internal data class ConnectionSignal(
     val appVersionCode: Int?,
     val debuggable: Boolean,
     val device: DeviceInfo? = null,
+    val installer: String? = null,
+    val emulator: Boolean = false,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -27,6 +31,8 @@ internal data class ConnectionSignal(
         .put("appVersionName", appVersionName)
         .putOpt("appVersionCode", appVersionCode)
         .put("buildType", if (debuggable) "debug" else "release")
+        .put("installSource", installer.orEmpty())
+        .put("emulator", emulator)
         .apply {
             if (debuggable && device != null) {
                 put(

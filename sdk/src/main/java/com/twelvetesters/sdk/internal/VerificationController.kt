@@ -16,6 +16,7 @@ import com.twelvetesters.sdk.TwelveTestersEnvironment
 import com.twelvetesters.sdk.VerificationListener
 import com.twelvetesters.sdk.device.DeviceInfo
 import com.twelvetesters.sdk.device.DeviceInfoCollector
+import com.twelvetesters.sdk.device.InstallEnvironment
 import com.twelvetesters.sdk.lifecycle.AppActivityTracker
 import com.twelvetesters.sdk.lifecycle.DeviceInteractivityMonitor
 import com.twelvetesters.sdk.network.ApiEndpoint
@@ -268,7 +269,8 @@ internal class VerificationController(
         overlay.renderDev(
             DevWidgetState(
                 connection = devConnection,
-                deviceLabel = "${deviceLabel(deviceInfo.manufacturer, deviceInfo.model)} · Android ${deviceInfo.androidVersion}",
+                deviceName = deviceLabel(deviceInfo.manufacturer, deviceInfo.model),
+                androidVersion = deviceInfo.androidVersion,
                 sdkVersion = TwelveTesters.SDK_VERSION,
                 linked = !preferences.assignmentToken.isNullOrBlank(),
                 showingLinkCode = devLinkRequested,
@@ -366,6 +368,8 @@ internal class VerificationController(
             appVersionCode = versionCode,
             debuggable = debuggable,
             device = deviceInfo,
+            installer = InstallEnvironment.installerOf(application),
+            emulator = InstallEnvironment.isEmulator(),
         )
     }
 

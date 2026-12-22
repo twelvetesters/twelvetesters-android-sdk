@@ -111,7 +111,7 @@ dependencyResolutionManagement {
 
 ```kotlin
 dependencies {
-    implementation("com.github.twelvetesters:twelvetesters-android-sdk:0.5.0")
+    implementation("com.github.twelvetesters:twelvetesters-android-sdk:0.6.0")
 }
 ```
 
@@ -262,8 +262,8 @@ Activity's window.
 
 When the app is debuggable (for example run from Android Studio), the SDK shows a small
 "SDK connected" developer widget in the bottom-left corner instead of the tester link code. Tap
-it to see the device and SDK version, preview what testers will see (the 15-second check-in,
-"SDK disconnected", wrong phone date, session ended), or show a real tester link code to test
+it to see the device and SDK version, preview what testers will see (a quick 15-second check-in,
+connection lost, wrong phone date, session ended), or show a real tester link code to test
 against a TwelveTesters session. Previews never send anything. Release builds are unchanged.
 Debug builds also tell the dashboard which device they run on; release builds don't.
 
@@ -273,6 +273,10 @@ The SDK collects only:
 
 - device manufacturer, model, Android version, API level and device type (phone or tablet);
 - the host app's package name;
+- the package name of the store that installed the host app (for example `com.android.vending`
+  for Google Play; empty for builds installed from Android Studio), and whether the device looks
+  like an emulator. TwelveTesters uses these only to confirm a release build came from Google Play
+  on a real phone;
 - daily qualifying seconds, completion time and lifecycle timestamps for the host app;
 - the device's time zone;
 - a random tester token (`tt_tst_…`) created on the device to link it to a TwelveTesters testing

@@ -58,6 +58,7 @@ internal class VerificationOverlay(
                 ),
             )
             container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place(widget, container, devPosition) }
+            widget.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place(widget, container, devPosition) }
             enableDragging(widget, container, devPosition)
             widget.post { place(widget, container, devPosition) }
             devWidgets[activity] = widget
