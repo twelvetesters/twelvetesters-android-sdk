@@ -128,7 +128,10 @@ internal class DevWidgetView(context: Context, private val actions: DevWidgetAct
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             background = rounded(ACCENT, 999f)
-            setOnClickListener { actions.toggleLinkCode() }
+            setOnClickListener {
+                setExpanded(false)
+                actions.toggleLinkCode()
+            }
         }
         linkSection.addView(linkButton, LayoutParams(LayoutParams.MATCH_PARENT, dp(44)).apply { topMargin = dp(8) })
         panel.addView(linkSection)
