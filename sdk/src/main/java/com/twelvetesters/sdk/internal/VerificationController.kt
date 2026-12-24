@@ -31,6 +31,8 @@ import com.twelvetesters.sdk.network.DevelopmentVerificationReporter
 import com.twelvetesters.sdk.network.HttpsVerificationReporter
 import com.twelvetesters.sdk.network.LinkCodeClient
 import com.twelvetesters.sdk.network.LinkPollResult
+import com.twelvetesters.sdk.network.RemoteConfigClient
+import com.twelvetesters.sdk.network.RemoteConfigFetchResult
 import com.twelvetesters.sdk.network.VerificationReporter
 import com.twelvetesters.sdk.overlay.OverlayState
 import com.twelvetesters.sdk.overlay.VerificationOverlay
@@ -121,6 +123,17 @@ internal class VerificationController(
                 environment.appKey,
             )
         }
+    private val remoteConfigClient: RemoteConfigClient? =
+        (config.environment as? TwelveTestersEnvironment.Production)?.let { environment ->
+            RemoteConfigClient(
+                ApiEndpoint.resolve(environment.apiBaseUrl, RemoteConfigClient.CONFIG_PATH, debuggable),
+                environment.appKey,
+            )
+        }
+    private var remoteConfig: RemoteUsageConfig = loadCachedRemoteConfig()
+    private var configFetchInFlight = false
+    private var configFetchedThisProcess = false
+    private var lastConfigFailureElapsed = Long.MIN_VALUE
     private var activeLinkToken: String? = null
     /** True while checking a token saved by an earlier process, whose code is no longer on screen. */
     private var resumingLink = false
@@ -129,6 +142,7 @@ internal class VerificationController(
     private var linkPollPaused = false
     private var lastRetryElapsed = Long.MIN_VALUE
     private var lastUsageReportElapsed = SystemClock.elapsedRealtime()
+    private var lastUsageFailureElapsed = Long.MIN_VALUE
     private var usageReportInFlight = false
     private var earlierUsageSentFor: String? = null
     private var connectionSent = false
@@ -204,10 +218,11 @@ internal class VerificationController(
                 preferences.lastSeenAtMillis = System.currentTimeMillis()
                 publish()
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastUsageReportElapsed >= USAGE_REPORT_INTERVAL_MILLIS) {
+                if (now - lastUsageReportElapsed >= remoteConfig.usageReportIntervalMillis) {
                     lastUsageReportElapsed = now
-                    reportUsageIfNeeded()
+                    reportUsageIfNeeded(UsageReportTrigger.PERIODIC)
                 }
+                fetchRemoteConfigIfNeeded(force = false)
                 retryPendingSubmissions(force = false)
                 if (tracker.isCounting) mainHandler.postDelayed(this, TICK_MILLIS)
             }
@@ -242,6 +257,7 @@ internal class VerificationController(
         interactivity.start()
         publish()
         sendConnectionIfNeeded(force = true)
+        fetchRemoteConfigIfNeeded(force = true)
     }
 
     private fun sendConnectionIfNeeded(force: Boolean) {
@@ -256,10 +272,69 @@ internal class VerificationController(
         reporter.send(connectionSignal()) { ok ->
             mainHandler.post {
                 safely {
-                    if (ok) connectionSent = true
+                    if (ok) {
+                        connectionSent = true
+                        if (!configFetchedThisProcess) fetchRemoteConfigIfNeeded(force = true)
+                    }
                     devConnection = if (ok) DevConnection.CONNECTED else DevConnection.FAILED
                     renderDev()
                 }
+            }
+        }
+    }
+
+    private fun loadCachedRemoteConfig(): RemoteUsageConfig =
+        RemoteUsageConfig.fromCacheJson(preferences.cachedRemoteConfigJson) ?: RemoteUsageConfig.DEFAULT
+
+    private fun fetchRemoteConfigIfNeeded(force: Boolean) {
+        val client = remoteConfigClient ?: return
+        if (configFetchInFlight) return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (
+            !force &&
+            lastConfigFailureElapsed != Long.MIN_VALUE &&
+            nowElapsed - lastConfigFailureElapsed < CONFIG_FAILURE_RETRY_MILLIS
+        ) {
+            return
+        }
+        val nowWall = System.currentTimeMillis()
+        if (!force && !remoteConfig.shouldRefresh(nowWall, preferences.cachedRemoteConfigFetchedAtMillis)) {
+            return
+        }
+        val etag = if (RemoteUsageConfig.fromCacheJson(preferences.cachedRemoteConfigJson) != null) {
+            preferences.cachedRemoteConfigEtag
+        } else {
+            null
+        }
+        configFetchInFlight = true
+        client.fetch(etag) { result ->
+            mainHandler.post {
+                safely {
+                    configFetchInFlight = false
+                    applyRemoteConfigResult(result)
+                }
+            }
+        }
+    }
+
+    private fun applyRemoteConfigResult(result: RemoteConfigFetchResult) {
+        when (result) {
+            is RemoteConfigFetchResult.Updated -> {
+                remoteConfig = result.config
+                preferences.cachedRemoteConfigJson = result.config.toCacheJson()
+                preferences.cachedRemoteConfigEtag = result.etag
+                preferences.cachedRemoteConfigFetchedAtMillis = System.currentTimeMillis()
+                configFetchedThisProcess = true
+                lastConfigFailureElapsed = Long.MIN_VALUE
+            }
+            is RemoteConfigFetchResult.NotModified -> {
+                preferences.cachedRemoteConfigFetchedAtMillis = System.currentTimeMillis()
+                if (result.etag != null) preferences.cachedRemoteConfigEtag = result.etag
+                configFetchedThisProcess = true
+                lastConfigFailureElapsed = Long.MIN_VALUE
+            }
+            RemoteConfigFetchResult.Failed -> {
+                lastConfigFailureElapsed = SystemClock.elapsedRealtime()
             }
         }
     }
@@ -399,6 +474,8 @@ internal class VerificationController(
         mainHandler.removeCallbacks(tick)
         tracker.reset()
         preferences.clear()
+        remoteConfig = RemoteUsageConfig.DEFAULT
+        lastUsageFailureElapsed = Long.MIN_VALUE
         publish(reloadHistory = true)
         return true
     }
@@ -417,7 +494,9 @@ internal class VerificationController(
         preferences.lastSeenAtMillis = System.currentTimeMillis()
         recordEvent(ActivityEventType.FOREGROUND)
         sendConnectionIfNeeded(force = false)
+        fetchRemoteConfigIfNeeded(force = false)
         retryPendingSubmissions(force = false)
+        reportUsageIfNeeded(UsageReportTrigger.FOREGROUND)
         requestLinkCodeIfNeeded()
     }
 
@@ -425,7 +504,7 @@ internal class VerificationController(
         recordEvent(ActivityEventType.BACKGROUND)
         refreshCounting()
         preferences.inForeground = false
-        reportUsageIfNeeded()
+        reportUsageIfNeeded(UsageReportTrigger.BACKGROUND)
     }
 
     override fun onActivityResumed(activity: Activity) = safely {
@@ -538,9 +617,13 @@ internal class VerificationController(
      * Sends today's growing foreground total after the check-in was accepted, so developers see
      * how long each tester used the app. It never changes the day's report status.
      */
-    private fun reportUsageIfNeeded() {
+    private fun reportUsageIfNeeded(trigger: UsageReportTrigger) {
         if (!preferences.verificationActive || usageReportInFlight) return
         if (config.environment !is TwelveTestersEnvironment.Production) return
+        val cfg = remoteConfig
+        if (!cfg.allowsTrigger(trigger)) return
+        if (cfg.isRetryBlocked(SystemClock.elapsedRealtime(), lastUsageFailureElapsed)) return
+
         val today = tracker.current()
         // The last minutes of an earlier day (midnight in use, or the process was killed) are
         // sent once; the server keeps the larger total and rejects days past its grace window.
@@ -549,25 +632,38 @@ internal class VerificationController(
         }
         if (earlier != null && earlierUsageSentFor != earlier.dayKey) {
             val reportedEarlier = if (preferences.reportedUsageDayKey == earlier.dayKey) preferences.reportedUsageSeconds else 0L
-            earlierUsageSentFor = earlier.dayKey
-            if (shouldReportUsage(earlier.qualifyingSeconds, reportedEarlier)) {
-                sendUsage(earlier, remember = false)
+            if (cfg.shouldReportUsage(earlier.qualifyingSeconds, reportedEarlier)) {
+                sendUsage(earlier, remember = false, earlierDayKey = earlier.dayKey)
                 return
             }
+            earlierUsageSentFor = earlier.dayKey
         }
         if (!today.isCompleted || today.reportStatus != ReportStatus.ACCEPTED) return
         val reported = if (preferences.reportedUsageDayKey == today.dayKey) preferences.reportedUsageSeconds else 0L
-        if (!shouldReportUsage(today.qualifyingSeconds, reported)) return
+        if (!cfg.shouldReportUsage(today.qualifyingSeconds, reported)) return
         sendUsage(today, remember = true)
     }
 
-    private fun sendUsage(verification: DailyVerification, remember: Boolean) {
+    private fun sendUsage(
+        verification: DailyVerification,
+        remember: Boolean,
+        earlierDayKey: String? = null,
+    ) {
         usageReportInFlight = true
         reporter.submit(payloadFor(verification), preferences.assignmentToken) { outcome ->
             mainHandler.post {
                 safely {
                     usageReportInFlight = false
-                    if (remember && outcome.status == ReportStatus.ACCEPTED) rememberReportedUsage(verification)
+                    if (outcome.status == ReportStatus.ACCEPTED) {
+                        lastUsageFailureElapsed = Long.MIN_VALUE
+                        if (earlierDayKey != null) earlierUsageSentFor = earlierDayKey
+                        if (remember) rememberReportedUsage(verification)
+                    } else {
+                        lastUsageFailureElapsed = SystemClock.elapsedRealtime()
+                        if (outcome.status == ReportStatus.REJECTED && earlierDayKey != null) {
+                            earlierUsageSentFor = earlierDayKey
+                        }
+                    }
                 }
             }
         }
@@ -611,13 +707,16 @@ internal class VerificationController(
                 else -> "$make $name"
             }
         }
-        private const val USAGE_REPORT_INTERVAL_MILLIS = 5 * 60_000L
-        const val USAGE_REPORT_MIN_DELTA_SECONDS = 30L
+        private const val CONFIG_FAILURE_RETRY_MILLIS = 60_000L
+        const val USAGE_REPORT_MIN_DELTA_SECONDS = RemoteUsageConfig.DEFAULT_USAGE_REPORT_MIN_DELTA_SECONDS
 
         fun nextLinkPollDelay(current: Long): Long =
             (current * 3 / 2).coerceAtMost(LINK_POLL_MAX_MILLIS)
 
-        fun shouldReportUsage(totalSeconds: Long, reportedSeconds: Long): Boolean =
-            totalSeconds - reportedSeconds >= USAGE_REPORT_MIN_DELTA_SECONDS
+        fun shouldReportUsage(
+            totalSeconds: Long,
+            reportedSeconds: Long,
+            config: RemoteUsageConfig = RemoteUsageConfig.DEFAULT,
+        ): Boolean = config.shouldReportUsage(totalSeconds, reportedSeconds)
     }
 }

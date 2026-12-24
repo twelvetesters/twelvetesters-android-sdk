@@ -55,6 +55,21 @@ internal class SdkPreferences(context: Context) {
         get() = preferences.getFloat(KEY_OVERLAY_Y, 0.2f)
         set(value) = preferences.edit().putFloat(KEY_OVERLAY_Y, value).apply()
 
+    /** Last valid remote usage-sync config JSON downloaded from the server. */
+    var cachedRemoteConfigJson: String?
+        get() = preferences.getString(KEY_REMOTE_CONFIG_JSON, null)
+        set(value) = preferences.edit().putString(KEY_REMOTE_CONFIG_JSON, value).apply()
+
+    /** ETag returned alongside [cachedRemoteConfigJson] for lightweight 304 checks. */
+    var cachedRemoteConfigEtag: String?
+        get() = preferences.getString(KEY_REMOTE_CONFIG_ETAG, null)
+        set(value) = preferences.edit().putString(KEY_REMOTE_CONFIG_ETAG, value).apply()
+
+    /** Wall-clock timestamp of the last successful config fetch or 304 confirmation. */
+    var cachedRemoteConfigFetchedAtMillis: Long
+        get() = preferences.getLong(KEY_REMOTE_CONFIG_FETCHED_AT, 0L)
+        set(value) = preferences.edit().putLong(KEY_REMOTE_CONFIG_FETCHED_AT, value).apply()
+
     fun clear() {
         preferences.edit().clear().apply()
     }
@@ -72,5 +87,8 @@ internal class SdkPreferences(context: Context) {
         const val KEY_REPORT_ISSUE = "report_issue"
         const val KEY_OVERLAY_X = "overlay_x"
         const val KEY_OVERLAY_Y = "overlay_y"
+        const val KEY_REMOTE_CONFIG_JSON = "remote_config_json"
+        const val KEY_REMOTE_CONFIG_ETAG = "remote_config_etag"
+        const val KEY_REMOTE_CONFIG_FETCHED_AT = "remote_config_fetched_at"
     }
 }

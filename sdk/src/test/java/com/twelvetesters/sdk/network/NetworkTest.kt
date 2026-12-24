@@ -191,9 +191,10 @@ class NetworkTest {
     }
 
     @Test
-    fun reportsUsageOnlyAfterThirtyMoreSeconds() {
-        assertFalse(VerificationController.shouldReportUsage(totalSeconds = 44, reportedSeconds = 15))
-        assertTrue(VerificationController.shouldReportUsage(totalSeconds = 45, reportedSeconds = 15))
+    fun reportsUsageAfterAnyNewSecond() {
+        assertFalse(VerificationController.shouldReportUsage(totalSeconds = 15, reportedSeconds = 15))
+        assertTrue(VerificationController.shouldReportUsage(totalSeconds = 16, reportedSeconds = 15))
+        assertTrue(VerificationController.shouldReportUsage(totalSeconds = 3, reportedSeconds = 0))
         assertFalse(VerificationController.shouldReportUsage(totalSeconds = 300, reportedSeconds = 300))
     }
 

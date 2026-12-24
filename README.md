@@ -111,7 +111,7 @@ dependencyResolutionManagement {
 
 ```kotlin
 dependencies {
-    implementation("com.github.twelvetesters:twelvetesters-android-sdk:0.6.1")
+    implementation("com.github.twelvetesters:twelvetesters-android-sdk:0.6.2")
 }
 ```
 
